@@ -3,5 +3,13 @@
   "extensionBundle": {
     "id": "Microsoft.Azure.Functions.ExtensionBundle",
     "version": "[4.*, 5.0.0)"
+  },
+  "extensions": {
+    "serviceBus": {
+      "prefetchCount": 0,
+      "autoCompleteMessages": true,
+      "maxConcurrentCalls": 16,
+      "maxAutoLockRenewalDuration": "00:05:00"
+    }
   }
 }

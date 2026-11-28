@@ -3,106 +3,102 @@ package com.chtrembl.orderitemsreserver;
 import com.chtrembl.orderitemsreserver.service.BlobStorageService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.microsoft.azure.functions.ExecutionContext;
-import com.microsoft.azure.functions.HttpMethod;
-import com.microsoft.azure.functions.HttpRequestMessage;
-import com.microsoft.azure.functions.HttpResponseMessage;
-import com.microsoft.azure.functions.HttpStatus;
-import com.microsoft.azure.functions.annotation.AuthorizationLevel;
 import com.microsoft.azure.functions.annotation.FunctionName;
-import com.microsoft.azure.functions.annotation.HttpTrigger;
+import com.microsoft.azure.functions.annotation.ServiceBusQueueTrigger;
 
-import java.util.Optional;
-import java.util.UUID;
+import java.util.logging.Logger;
 
 public class OrderItemsReserverFunction {
 
-	private static volatile BlobStorageService blobStorageService;
-	private static final ObjectMapper objectMapper = new ObjectMapper();
+    private static volatile BlobStorageService sharedBlobStorageService;
+    private static final ObjectMapper objectMapper = new ObjectMapper();
 
-	private BlobStorageService getBlobStorageService(ExecutionContext context) {
-		if (blobStorageService == null) {
-			synchronized (OrderItemsReserverFunction.class) {
-				if (blobStorageService == null) {
-					String connectionString = System.getenv("AZURE_STORAGE_CONNECTION_STRING");
-					String containerName = System.getenv("AZURE_STORAGE_CONTAINER_NAME");
-					if (containerName == null || containerName.isEmpty()) {
-						containerName = "order-items";
-					}
-					blobStorageService = new BlobStorageService(connectionString, containerName, context.getLogger());
-				}
-			}
-		}
-		return blobStorageService;
-	}
+    private final BlobStorageService injectedBlobStorageService;
 
-	/**
-	 * HTTP endpoint for order items reservation. POST /api/upload-data
-	 */
-	@FunctionName("upload-data")
-	public HttpResponseMessage run(
-			@HttpTrigger(
-					name = "req",
-					methods = { HttpMethod.POST },
-					authLevel = AuthorizationLevel.ANONYMOUS)
-			HttpRequestMessage<Optional<String>> request,
-			final ExecutionContext context) {
+    public OrderItemsReserverFunction() {
+        this.injectedBlobStorageService = null;
+    }
 
-		String correlationId = resolveCorrelationId(request);
-		context.getLogger().info("OrderItemsReserver triggered | correlationId=" + correlationId);
+    OrderItemsReserverFunction(BlobStorageService blobStorageService) {
+        this.injectedBlobStorageService = blobStorageService;
+    }
 
-		try {
-			Optional<String> body = request.getBody();
+    private BlobStorageService getBlobStorageService(ExecutionContext context) {
+        if (injectedBlobStorageService != null) {
+            return injectedBlobStorageService;
+        }
+        if (sharedBlobStorageService == null) {
+            synchronized (OrderItemsReserverFunction.class) {
+                if (sharedBlobStorageService == null) {
+                    String connectionString = System.getenv("AZURE_STORAGE_CONNECTION_STRING");
+                    String containerName = System.getenv("AZURE_STORAGE_CONTAINER_NAME");
+                    if (containerName == null || containerName.isEmpty()) {
+                        containerName = "order-items";
+                    }
+                    int maxRetries = parseMaxRetries(System.getenv("BLOB_UPLOAD_MAX_RETRIES"), context.getLogger());
+                    sharedBlobStorageService = new BlobStorageService(
+                            connectionString, containerName, maxRetries, context.getLogger());
+                }
+            }
+        }
+        return sharedBlobStorageService;
+    }
 
-			if (!body.isPresent() || body.get().isEmpty()) {
-				context.getLogger().warning("Empty request body received | correlationId=" + correlationId);
-				return request.createResponseBuilder(HttpStatus.BAD_REQUEST)
-						.body(new OrderResponse("Request body is required"))
-						.header("Content-Type", "application/json")
-						.header("X-Request-ID", correlationId)
-						.build();
-			}
+    private static int parseMaxRetries(String value, Logger logger) {
+        if (value == null || value.isBlank()) {
+            return BlobStorageService.DEFAULT_MAX_RETRIES;
+        }
+        try {
+            int parsed = Integer.parseInt(value.trim());
+            return Math.max(0, parsed);
+        } catch (NumberFormatException e) {
+            logger.warning("Invalid BLOB_UPLOAD_MAX_RETRIES value '" + value + "', using default "
+                    + BlobStorageService.DEFAULT_MAX_RETRIES);
+            return BlobStorageService.DEFAULT_MAX_RETRIES;
+        }
+    }
 
-			OrderRequest orderRequest = objectMapper.readValue(body.get(), OrderRequest.class);
+    @FunctionName("reserve-order-items")
+    public void run(
+            @ServiceBusQueueTrigger(
+                    name = "message",
+                    queueName = "%SERVICE_BUS_QUEUE_NAME%",
+                    connection = "SERVICE_BUS_CONNECTION"
+            ) String message,
+            final ExecutionContext context) {
 
-			if (orderRequest.getSessionId() == null || orderRequest.getSessionId().isEmpty()) {
-				context.getLogger().warning("Missing sessionId in request | correlationId=" + correlationId);
-				return request.createResponseBuilder(HttpStatus.BAD_REQUEST)
-						.body(new OrderResponse("sessionId is required"))
-						.header("Content-Type", "application/json")
-						.header("X-Request-ID", correlationId)
-						.build();
-			}
+        Logger logger = context.getLogger();
+        logger.info("OrderItemsReserver triggered by Service Bus message");
 
-			context.getLogger().info("Processing reservation for sessionId=" + orderRequest.getSessionId()
-					+ " | correlationId=" + correlationId);
+        if (message == null || message.isBlank()) {
+            logger.severe("Received empty Service Bus message; dead-lettering.");
+            throw new RuntimeException("Service Bus message body is empty");
+        }
 
-			String blobUrl = getBlobStorageService(context)
-					.uploadOrderRequest(orderRequest.getSessionId(), orderRequest, context.getLogger());
+        OrderRequest orderRequest;
+        try {
+            orderRequest = objectMapper.readValue(message, OrderRequest.class);
+        } catch (Exception e) {
+            logger.severe("Failed to deserialize OrderRequest JSON: " + e.getMessage());
+            throw new RuntimeException("Invalid OrderRequest JSON payload", e);
+        }
 
-			context.getLogger().info("Reservation complete for sessionId=" + orderRequest.getSessionId()
-					+ " | blobUrl=" + blobUrl + " | correlationId=" + correlationId);
+        if (orderRequest.getSessionId() == null || orderRequest.getSessionId().isBlank()) {
+            logger.severe("Missing or blank sessionId in OrderRequest; dead-lettering.");
+            throw new RuntimeException("sessionId is required in OrderRequest");
+        }
 
-			return request.createResponseBuilder(HttpStatus.CREATED)
-					.body(new OrderResponse("Order items reserved successfully for session: "
-							+ orderRequest.getSessionId()))
-					.header("Content-Type", "application/json")
-					.header("Location", blobUrl)
-					.header("X-Request-ID", correlationId)
-					.build();
-
-		} catch (Exception e) {
-			context.getLogger().severe("Unhandled error reserving order items | correlationId=" + correlationId
-					+ " | error=" + e.getMessage());
-			return request.createResponseBuilder(HttpStatus.INTERNAL_SERVER_ERROR)
-					.body(new OrderResponse("An unexpected error occurred. Please retry or contact support."))
-					.header("Content-Type", "application/json")
-					.header("X-Request-ID", correlationId)
-					.build();
-		}
-	}
-
-	private String resolveCorrelationId(HttpRequestMessage<?> request) {
-		String existing = request.getHeaders().get("x-request-id");
-		return (existing != null && !existing.isEmpty()) ? existing : UUID.randomUUID().toString();
-	}
+        try {
+            logger.info("Processing reservation for sessionId=" + orderRequest.getSessionId());
+            String blobUrl = getBlobStorageService(context)
+                    .uploadOrderRequest(orderRequest.getSessionId(), orderRequest, logger);
+            logger.info("Reservation complete for sessionId=" + orderRequest.getSessionId()
+                    + " | blobUrl=" + blobUrl);
+        } catch (Exception e) {
+            logger.severe("Failed to reserve order items for sessionId=" + orderRequest.getSessionId()
+                    + " after retries: " + e.getMessage());
+            throw new RuntimeException(
+                    "Failed to upload order items for sessionId=" + orderRequest.getSessionId(), e);
+        }
+    }
 }

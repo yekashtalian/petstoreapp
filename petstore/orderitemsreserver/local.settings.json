@@ -1,7 +1,12 @@
 {
   "IsEncrypted": false,
   "Values": {
-    "AzureWebJobsStorage": "",
-    "FUNCTIONS_WORKER_RUNTIME": "java"
+    "AzureWebJobsStorage": "UseDevelopmentStorage=true",
+    "FUNCTIONS_WORKER_RUNTIME": "java",
+    "SERVICE_BUS_CONNECTION": "",
+    "SERVICE_BUS_QUEUE_NAME": "order-items",
+    "AZURE_STORAGE_CONNECTION_STRING": "UseDevelopmentStorage=true",
+    "AZURE_STORAGE_CONTAINER_NAME": "order-items",
+    "BLOB_UPLOAD_MAX_RETRIES": "3"
   }
 }

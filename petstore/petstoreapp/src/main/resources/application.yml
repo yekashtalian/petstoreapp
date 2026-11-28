@@ -6,8 +6,10 @@ petstore:
       url: ${PETSTOREPRODUCTSERVICE_URL:http://localhost:8082}
     order:
       url: ${PETSTOREORDERSERVICE_URL:http://localhost:8083}
-    orderitems:
-      url: ${PETSTOREORDERITEMS_URL:http://localhost:7071}
+  messaging:
+    servicebus:
+      connection-string: ${SERVICE_BUS_CONNECTION_STRING:}
+      queue-name: ${SERVICE_BUS_QUEUE_NAME:order-items}
   security:
     # Enable in Module 10
     enabled: ${PETSTORE_SECURITY_ENABLED:false}

@@ -1,6 +1,5 @@
 package com.chtrembl.petstoreapp.service;
 
-import com.chtrembl.petstoreapp.client.OrderItemsReserverClient;
 import com.chtrembl.petstoreapp.client.OrderServiceClient;
 import com.chtrembl.petstoreapp.exception.OrderServiceException;
 import com.chtrembl.petstoreapp.model.Order;
@@ -32,7 +31,7 @@ public class OrderManagementService {
 
     private final User sessionUser;
     private final OrderServiceClient orderServiceClient;
-	private final OrderItemsReserverClient orderItemsReserverClient;
+    private final OrderReservationPublisher orderReservationPublisher;
 
     public void updateOrder(long productId, int quantity, boolean completeOrder) {
         MDC.put(OPERATION, "updateOrder");
@@ -78,10 +77,10 @@ public class OrderManagementService {
 			orderItemsRequest.setStatus(resultOrder.getStatus().toString());
 			orderItemsRequest.setComplete(resultOrder.isComplete());
 			
-			// Send to Azure Function
-			orderItemsReserverClient.uploadOrderItem(orderItemsRequest);
+			// Publish to Azure Service Bus
+			orderReservationPublisher.publish(orderItemsRequest);
 			
-			log.info("Successfully uploaded order items to blob storage for session: {}", sessionUser.getSessionId());
+			log.info("Successfully published order items reservation for session: {}", sessionUser.getSessionId());
 		} catch (Exception e) {
 			log.warn("Failed to reserve order items, continuing: {}", e.getMessage());
 		}
