@@ -11,6 +11,7 @@ petstore:
     enabled: ${PETSTORE_SECURITY_ENABLED:false}
 server:
   port: ${PETSTOREAPP_SERVER_PORT:8080}
+  forward-headers-strategy: ${PETSTOREAPP_FORWARD_HEADERS_STRATEGY:framework}
 management:
   endpoints:
     web:

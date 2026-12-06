@@ -1,8 +1,6 @@
 package com.chtrembl.petstoreapp.security;
 
 import com.chtrembl.petstoreapp.model.ContainerEnvironment;
-import jakarta.servlet.http.HttpServletRequest;
-import jakarta.servlet.http.HttpServletResponse;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -24,7 +22,7 @@ public class WebSecurityConfiguration {
     @Value("${petstore.security.enabled:false}")
     private boolean securityEnabled;
 
-    @Value("${azure.entra.external-id.tenant-domain:petshopdemo}")
+    @Value("${AZURE_TENANT_DOMAIN:}")
     private String tenantDomain;
 
     @Value("${AZURE_CLIENT_ID:}")
@@ -73,34 +71,12 @@ public class WebSecurityConfiguration {
                 )
                 .logout(logout -> logout
                         .logoutUrl("/logout")
-                        .logoutSuccessHandler(this::handleLogoutSuccess)
+                        .logoutSuccessHandler(new ExternalIdLogoutSuccessHandler(tenantDomain))
                 );
 
         containerEnvironment.setSecurityEnabled(true);
         log.info("Security is ENABLED using Microsoft Entra External ID OAuth2");
 
         return http.build();
-    }
-
-    /**
-     * Custom logout success handler that redirects to External ID logout URL
-     */
-    private void handleLogoutSuccess(HttpServletRequest request,
-                                     HttpServletResponse response,
-                                     org.springframework.security.core.Authentication authentication)
-            throws java.io.IOException {
-
-        String baseUrl = request.getScheme() + "://" + request.getServerName() +
-                ":" + request.getServerPort();
-
-        if (tenantDomain != null && !tenantDomain.isEmpty()) {
-            String logoutUrl = "https://" + tenantDomain + ".ciamlogin.com/" +
-                    tenantDomain + ".onmicrosoft.com/oauth2/v2.0/logout" +
-                    "?post_logout_redirect_uri=" + baseUrl;
-            response.sendRedirect(logoutUrl);
-        } else {
-            log.warn("AZURE_TENANT_DOMAIN not configured, using default logout");
-            response.sendRedirect("/");
-        }
     }
 }
